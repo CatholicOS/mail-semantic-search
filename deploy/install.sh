@@ -13,6 +13,15 @@
 # Safe to run again: it creates what is missing and leaves existing secrets, config,
 # database and data alone. Re-run it after changing deploy/systemd or this script.
 #
+# The database in DATABASE_URL must be on this server's default PostgreSQL cluster
+# (local host or socket, any port of a local cluster): the script creates the role,
+# database and extension as the postgres superuser. For a remote database, create
+# those yourself and run this with --no-release after writing /etc/mail-semantic-search/env.
+#
+# Root never writes into, changes the owner of, or runs anything from paths the deploy
+# user controls (/opt/mail-semantic-search and its home directory); those steps run as
+# the deploy user.
+#
 # Requires: PostgreSQL with pgvector, python3 (3.11+) with venv, curl, sudo.
 set -euo pipefail
 
@@ -37,7 +46,7 @@ while [ $# -gt 0 ]; do
         --web-group) web_group=$2; shift 2 ;;
         --with-embedding) with_embedding=1; shift ;;
         --no-release) first_release=0; shift ;;
-        -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -53,7 +62,10 @@ python3 -c 'import sys, venv; sys.exit(sys.version_info < (3, 11))' ||
 [ -z "$web_group" ] || getent group "$web_group" >/dev/null || die "no such group: $web_group"
 [ -z "$plugins_dir" ] || [ -d "$plugins_dir" ] || die "no such directory: $plugins_dir"
 
-psql_admin() { sudo -u postgres psql -v ON_ERROR_STOP=1 -qAt "$@"; }
+# Connects to the cluster on DATABASE_URL's port once that is known (see below).
+db_port=
+psql_admin() { sudo -u postgres psql ${db_port:+-p "$db_port"} -v ON_ERROR_STOP=1 -qAt "$@"; }
+as_deploy() { sudo -u "$DEPLOY_USER" -H "$@"; }
 psql_admin -c 'SELECT 1' >/dev/null || die "cannot connect to PostgreSQL as postgres"
 [ "$(psql_admin -c "SELECT count(*) FROM pg_available_extensions WHERE name = 'vector'")" = 1 ] ||
     die "pgvector is not installed (e.g. apt install postgresql-18-pgvector)"
@@ -65,22 +77,25 @@ id "$SERVICE_USER" >/dev/null 2>&1 ||
 id "$DEPLOY_USER" >/dev/null 2>&1 || useradd --create-home --shell /bin/bash "$DEPLOY_USER"
 
 if [ -n "$deploy_key" ]; then
-    home=$(getent passwd "$DEPLOY_USER" | cut -d: -f6)
-    install -d -m 700 -o "$DEPLOY_USER" -g "$DEPLOY_USER" "$home/.ssh"
-    keys=$home/.ssh/authorized_keys
-    touch "$keys"
+    # As the deploy user: root must not follow links in a home directory it does not own.
     # `restrict` turns off forwarding, agent and PTY for this key.
-    grep -qF "$deploy_key" "$keys" || printf 'restrict %s\n' "$deploy_key" >>"$keys"
-    chown "$DEPLOY_USER:$DEPLOY_USER" "$keys"
-    chmod 600 "$keys"
+    # shellcheck disable=SC2016 # expanded by the deploy user's shell
+    printf 'restrict %s\n' "$deploy_key" | as_deploy sh -c '
+        umask 077
+        mkdir -p "$HOME/.ssh"
+        line=$(cat)
+        touch "$HOME/.ssh/authorized_keys"
+        grep -qxF "$line" "$HOME/.ssh/authorized_keys" ||
+            printf "%s\n" "$line" >>"$HOME/.ssh/authorized_keys"'
 fi
 
 # -- directories ----------------------------------------------------------------------------
 log "directories"
-# The deploy user owns the base folder so it can switch the `current` link.
+# The deploy user owns the base folder so it can switch the `current` link. Its parent
+# is root's, so the folder itself cannot be swapped; everything inside it is created by
+# the deploy user.
 install -d -m 755 -o "$DEPLOY_USER" -g "$DEPLOY_USER" "$BASE"
-install -d -m 755 -o "$DEPLOY_USER" -g "$DEPLOY_USER" "$BASE/releases"
-install -d -m 700 -o "$DEPLOY_USER" -g "$DEPLOY_USER" "$BASE/incoming"
+as_deploy sh -c "umask 022; mkdir -p '$BASE/releases'; mkdir -p -m 700 '$BASE/incoming'"
 install -d -m 755 -o root -g root "$ETC"
 
 # -- configuration and secrets --------------------------------------------------------------
@@ -122,21 +137,38 @@ if [ ! -f "$ETC/mailboxes.json" ]; then
 fi
 
 if [ -n "$plugins_dir" ] && [ ! -f "$ETC/roundcube-plugin.inc.php" ]; then
-    install -m 644 "$REPO/roundcube/semantic_search/config.inc.php.dist" \
-        "$ETC/roundcube-plugin.inc.php"
+    # Keep the settings of a plugin that is already installed; else start from the defaults.
+    existing=$plugins_dir/semantic_search/config.inc.php
+    if [ -f "$existing" ] && [ ! -L "$plugins_dir/semantic_search" ]; then
+        install -m 644 "$existing" "$ETC/roundcube-plugin.inc.php"
+        log "kept the settings of the installed plugin in $ETC/roundcube-plugin.inc.php"
+    else
+        install -m 644 "$REPO/roundcube/semantic_search/config.inc.php.dist" \
+            "$ETC/roundcube-plugin.inc.php"
+    fi
 fi
 
 # -- database -------------------------------------------------------------------------------
 log "database"
-read -r db_user db_password db_name < <(python3 - "$database_url" <<'EOF'
+read -r db_user db_password db_name db_host url_port < <(python3 - "$database_url" <<'EOF'
 import sys
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 u = urlsplit(sys.argv[1])
-print(unquote(u.username or ""), unquote(u.password or ""), u.path.lstrip("/"))
+q = parse_qs(u.query)
+host = u.hostname or q.get("host", ["-"])[0] or "-"
+port = u.port or q.get("port", [5432])[0]
+print(unquote(u.username or ""), unquote(u.password or ""), u.path.lstrip("/"), host, port)
 EOF
 )
 [ "$db_user" = "$DB_ROLE" ] && [ "$db_name" = "$DB_NAME" ] ||
     log "note: DATABASE_URL uses role $db_user and database $db_name"
+case $db_host in
+    -|localhost|127.0.0.1|::1|/*) ;;
+    *) die "DATABASE_URL points to $db_host; set up a remote database yourself (see the header)" ;;
+esac
+db_port=$url_port
+psql_admin -c 'SELECT 1' >/dev/null ||
+    die "no local PostgreSQL cluster on port $db_port (from DATABASE_URL)"
 
 if [ "$(psql_admin -c "SELECT count(*) FROM pg_roles WHERE rolname = '$db_user'")" = 0 ]; then
     # psql substitutes :variables only in commands read from stdin, not in -c.
@@ -171,26 +203,25 @@ visudo -cqf "$sudoers" || die "generated sudoers file is invalid"
 install -m 440 "$sudoers" /etc/sudoers.d/mail-semantic-deploy
 rm -f "$sudoers"
 
-# -- optional embedding service -------------------------------------------------------------
-if [ "$with_embedding" = 1 ]; then
-    log "embedding service venv (downloads PyTorch, CPU build)"
-    venv=$BASE/embedding-venv
-    [ -x "$venv/bin/python" ] || python3 -m venv "$venv"
-    "$venv/bin/pip" install --quiet --no-cache-dir --disable-pip-version-check \
-        --extra-index-url https://download.pytorch.org/whl/cpu \
-        -r "$REPO/embedding/requirements.txt"
-fi
-
-# -- first release --------------------------------------------------------------------------
-if [ "$first_release" = 1 ] && [ ! -e "$BASE/current" ]; then
+# -- release --------------------------------------------------------------------------------
+# A release builds its own venvs, including the embedding service's when that unit is
+# installed. Deploy this checkout when there is no release yet, or when the embedding
+# service was just added and the current release has no venv for it.
+need_release=0
+[ -e "$BASE/current" ] || need_release=1
+[ "$with_embedding" = 0 ] || [ -e "$BASE/current/embedding-venv" ] || need_release=1
+if [ "$first_release" = 1 ] && [ "$need_release" = 1 ]; then
     version=bootstrap-$(git -c safe.directory="$REPO" -C "$REPO" describe --tags --always 2>/dev/null || echo local)-$(date -u +%Y%m%d%H%M%S)
-    tarball=$BASE/incoming/$version.tar.gz
-    log "first release $version from this checkout"
-    git -c safe.directory="$REPO" -C "$REPO" archive --format=tar.gz -o "$tarball" HEAD
-    chown "$DEPLOY_USER:$DEPLOY_USER" "$tarball"
+    log "release $version from this checkout"
+    # Built in a folder only root can write to; the deploy user may read it.
+    stage=$(mktemp -d)
+    trap 'rm -rf "$stage"' EXIT
+    chmod 755 "$stage"
+    git -c safe.directory="$REPO" -C "$REPO" archive --format=tar.gz -o "$stage/release.tar.gz" HEAD
+    chmod 644 "$stage/release.tar.gz"
     # The same way CI deploys: the deploy user runs release.sh from the tarball.
-    tar -xzf "$tarball" -O deploy/release.sh |
-        (cd "$BASE" && sudo -u "$DEPLOY_USER" bash -s -- "$tarball" "$version")
+    tar -xzf "$stage/release.tar.gz" -O deploy/release.sh |
+        (cd "$BASE" && as_deploy bash -s -- "$stage/release.tar.gz" "$version")
 fi
 
 # -- Roundcube plugin -----------------------------------------------------------------------
@@ -198,8 +229,8 @@ if [ -n "$plugins_dir" ]; then
     link=$plugins_dir/semantic_search
     target=$BASE/current/roundcube/semantic_search
     if [ -d "$link" ] && [ ! -L "$link" ]; then
-        backup=$BASE/backup/semantic_search.$(date -u +%Y%m%d%H%M%S)
-        install -d -m 700 "$BASE/backup"
+        backup=/var/backups/mail-semantic-search/semantic_search.$(date -u +%Y%m%d%H%M%S)
+        install -d -m 700 /var/backups/mail-semantic-search
         mv "$link" "$backup"
         log "moved the existing plugin folder to $backup"
     fi
@@ -210,7 +241,11 @@ fi
 # -- enable ---------------------------------------------------------------------------------
 log "enabling services"
 systemctl enable --quiet mail-semantic-api.service mail-semantic-sync.timer
-[ "$with_embedding" = 0 ] || systemctl enable --now --quiet mail-semantic-embed.service
+if [ "$with_embedding" = 1 ] && [ -e "$BASE/current" ]; then
+    # Restart, not just start: a re-run may have changed the unit (e.g. the model revision).
+    systemctl enable --quiet mail-semantic-embed.service
+    systemctl restart mail-semantic-embed.service
+fi
 if [ -e "$BASE/current" ]; then
     systemctl restart mail-semantic-api.service
     systemctl start mail-semantic-sync.timer

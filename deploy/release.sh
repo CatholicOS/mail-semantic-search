@@ -17,6 +17,8 @@ BASE=${MSS_BASE:-/opt/mail-semantic-search}
 ETC=${MSS_ETC:-/etc/mail-semantic-search}
 KEEP_RELEASES=${KEEP_RELEASES:-5}
 API_HEALTH_URL=${API_HEALTH_URL:-http://127.0.0.1:8095/health}
+HEALTH_DEADLINE_S=${HEALTH_DEADLINE_S:-60}
+EMBED_UNIT=/etc/systemd/system/mail-semantic-embed.service
 
 log() { printf '%s release: %s\n' "$(date -u +%FT%TZ)" "$*" >&2; }
 die() { log "error: $*"; exit 1; }
@@ -45,6 +47,25 @@ log "creating venv"
 python3 -m venv "$dest/venv"
 "$dest/venv/bin/pip" install --quiet --no-cache-dir --disable-pip-version-check \
     -r "$dest/requirements.txt"
+
+# The embedding service, when installed, gets a venv built from this release's
+# requirements. Venvs are shared between releases with the same requirements (PyTorch
+# is large) and linked from each release, so a rollback brings back the matching one.
+if [ -f "$EMBED_UNIT" ]; then
+    req_hash=$(sha256sum "$dest/embedding/requirements.txt" | cut -c1-16)
+    embed_venv=$BASE/embedding-venvs/$req_hash
+    if [ ! -f "$embed_venv/.complete" ]; then
+        log "creating embedding venv $req_hash (downloads PyTorch, CPU build)"
+        rm -rf "$embed_venv"
+        mkdir -p "$BASE/embedding-venvs"
+        python3 -m venv "$embed_venv"
+        "$embed_venv/bin/pip" install --quiet --no-cache-dir --disable-pip-version-check \
+            --extra-index-url https://download.pytorch.org/whl/cpu \
+            -r "$dest/embedding/requirements.txt"
+        touch "$embed_venv/.complete"
+    fi
+    ln -sfn "../../embedding-venvs/$req_hash" "$dest/embedding-venv"
+fi
 
 # Server-specific plugin settings live outside the release.
 if [ -f "$ETC/roundcube-plugin.inc.php" ]; then
@@ -87,19 +108,26 @@ sudo -n systemctl restart mail-semantic-api.service || rollback "API restart fai
 # The API answers /health once it has loaded. A 5xx means it runs but a dependency
 # (database, embedding service) is down, which a code rollback would not fix.
 status=000
-for _ in $(seq 1 30); do
-    status=$(curl -s -o /dev/null -w '%{http_code}' "$API_HEALTH_URL" || true)
+deadline=$((SECONDS + HEALTH_DEADLINE_S))
+while [ "$SECONDS" -lt "$deadline" ]; do
+    status=$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 2 --max-time 10 \
+        "$API_HEALTH_URL" || true)
     [ "$status" != 000 ] && break
     sleep 1
 done
 [ "$status" != 000 ] || rollback "API did not start listening"
 [ "$status" = 200 ] || log "warning: $API_HEALTH_URL returned HTTP $status"
 
-# The optional embedding service runs code from the release too.
-if systemctl is-active --quiet mail-semantic-embed.service 2>/dev/null &&
-    ! diff -rq "$dest/embedding" "${previous:-/nonexistent}/embedding" >/dev/null 2>&1; then
-    log "restarting embedding service"
-    sudo -n systemctl restart mail-semantic-embed.service || log "warning: embedding restart failed"
+# The optional embedding service runs code and a venv from the release too. Restart it
+# when either changed, or when it is not running (e.g. a previous start failed).
+if [ -f "$EMBED_UNIT" ]; then
+    if ! systemctl is-active --quiet mail-semantic-embed.service 2>/dev/null ||
+        ! diff -rq "$dest/embedding" "${previous:-/nonexistent}/embedding" >/dev/null 2>&1 ||
+        [ "$(readlink "$dest/embedding-venv")" != "$(readlink "${previous:-/nonexistent}/embedding-venv" 2>/dev/null)" ]; then
+        log "restarting embedding service"
+        sudo -n systemctl restart mail-semantic-embed.service ||
+            log "warning: embedding service restart failed (journalctl -u mail-semantic-embed.service)"
+    fi
 fi
 
 # -- prune ----------------------------------------------------------------------------------
@@ -111,6 +139,16 @@ mapfile -t old < <(
 for dir in "${old[@]}"; do
     [ "$dir" = "$current_real" ] || [ "$dir" = "$previous" ] || rm -rf "$dir"
 done
-rm -f "$tarball"
+# Embedding venvs that no remaining release links to.
+if [ -d "$BASE/embedding-venvs" ]; then
+    shopt -s nullglob
+    for venv in "$BASE"/embedding-venvs/*/; do
+        name=$(basename "$venv")
+        find "$releases" -mindepth 2 -maxdepth 2 -name embedding-venv -lname "*/$name" |
+            grep -q . || rm -rf "$venv"
+    done
+fi
+# The tarball may sit in a folder the deploy user cannot write to (install.sh).
+rm -f "$tarball" 2>/dev/null || true
 
 log "released $version"

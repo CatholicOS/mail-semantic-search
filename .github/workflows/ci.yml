@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_call:
+    inputs:
+      ref:
+        description: Ref to test (the deploy workflow passes the tag it deploys)
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -26,6 +31,8 @@ jobs:
           --health-retries 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -43,6 +50,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
       - uses: shivammathur/setup-php@v2
         with:
           php-version: "8.3"
@@ -63,13 +72,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
       - run: shellcheck deploy/*.sh
       - name: systemd unit syntax
         run: |
           for unit in deploy/systemd/*; do
-            # Only messages about our file count (the runner's own units warn too), and
+            # Only messages naming our unit count (the runner's own units warn too), and
             # paths and users that exist only on a configured server are expected.
-            out=$(systemd-analyze verify "$PWD/$unit" 2>&1 | grep -F "$unit" |
+            out=$(systemd-analyze verify "$PWD/$unit" 2>&1 | grep -F "${unit##*/}" |
               grep -vE 'is not executable|No such file|not found|does not exist' || true)
             if [ -n "$out" ]; then echo "$unit: $out"; exit 1; fi
           done

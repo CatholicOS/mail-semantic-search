@@ -18,7 +18,7 @@ import sys
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import quote, urlsplit, urlunsplit
 
 import psycopg
 import pytest
@@ -35,10 +35,12 @@ requires_db = pytest.mark.skipif(not ADMIN_URL, reason="TEST_ADMIN_DATABASE_URL 
 
 
 def _with_credentials(url: str, user: str, password: str, dbname: str) -> str:
+    """Return ``url`` with other credentials and database, keeping host, port and query."""
     parts = urlsplit(url)
-    host = parts.hostname or "127.0.0.1"
-    netloc = f"{user}:{password}@{host}" + (f":{parts.port}" if parts.port else "")
-    return urlunsplit((parts.scheme, netloc, "/" + dbname, "", ""))
+    # The host part of netloc as written, so IPv6 brackets and an empty socket host survive.
+    hostport = parts.netloc.rpartition("@")[2]
+    netloc = f"{quote(user, safe='')}:{quote(password, safe='')}@{hostport}"
+    return urlunsplit((parts.scheme, netloc, "/" + dbname, parts.query, ""))
 
 
 class Database:

@@ -28,6 +28,9 @@ concurrency:
 jobs:
   ci:
     uses: ./.github/workflows/ci.yml
+    with:
+      # Test the commit that is deployed, resolved as a tag only (never a same-named branch).
+      ref: refs/tags/${{ inputs.tag || github.ref_name }}
 
   deploy:
     needs: ci
@@ -39,12 +42,16 @@ jobs:
       HOST: ${{ vars.DEPLOY_HOST }}
       USER_AT_HOST: ${{ vars.DEPLOY_USER || 'mail-semantic-deploy' }}@${{ vars.DEPLOY_HOST }}
     steps:
+      - name: Check the tag name
+        run: '[[ "$TAG" =~ ^v[0-9A-Za-z._+-]+$ ]] || { echo "not a version tag: $TAG"; exit 1; }'
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TAG }}
+          ref: refs/tags/${{ env.TAG }}
       - name: Build release tarball
         run: |
-          [[ "$TAG" =~ ^v[0-9A-Za-z._+-]+$ ]] || { echo "not a version tag: $TAG"; exit 1; }
+          # The checkout must be exactly the tagged commit.
+          git fetch --no-tags origin "+refs/tags/$TAG:refs/tags/$TAG"
+          [ "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$TAG^{commit}")" ]
           git archive --format=tar.gz -o "release-$TAG.tar.gz" HEAD
       - name: SSH setup
         env:

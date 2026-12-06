@@ -15,7 +15,8 @@ Environment=EMBEDDING_MODEL=sentence-transformers/LaBSE
 Environment=EMBEDDING_MODEL_REVISION=836121a0533e5664b21c7aacc5d22951f2b8b25b
 Environment=HF_HOME=/var/cache/mail-semantic-embed
 CacheDirectory=mail-semantic-embed
-ExecStart=/opt/mail-semantic-search/embedding-venv/bin/uvicorn main:app --app-dir /opt/mail-semantic-search/current/embedding --host 127.0.0.1 --port 8096 --log-level warning
+# The venv comes with each release (deploy/release.sh), built from its requirements.
+ExecStart=/opt/mail-semantic-search/current/embedding-venv/bin/uvicorn main:app --app-dir /opt/mail-semantic-search/current/embedding --host 127.0.0.1 --port 8096 --log-level warning
 Restart=on-failure
 RestartSec=5
 # The first start downloads the model (about 1.8 GB).
