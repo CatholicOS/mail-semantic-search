@@ -77,7 +77,8 @@ fi
 
 # -- directories ----------------------------------------------------------------------------
 log "directories"
-install -d -m 755 -o root -g root "$BASE"
+# The deploy user owns the base folder so it can switch the `current` link.
+install -d -m 755 -o "$DEPLOY_USER" -g "$DEPLOY_USER" "$BASE"
 install -d -m 755 -o "$DEPLOY_USER" -g "$DEPLOY_USER" "$BASE/releases"
 install -d -m 700 -o "$DEPLOY_USER" -g "$DEPLOY_USER" "$BASE/incoming"
 install -d -m 755 -o root -g root "$ETC"
