@@ -67,8 +67,9 @@ jobs:
       - name: systemd unit syntax
         run: |
           for unit in deploy/systemd/*; do
-            # Paths and users exist only on a configured server; report other problems.
-            out=$(systemd-analyze verify "$PWD/$unit" 2>&1 |
+            # Only messages about our file count (the runner's own units warn too), and
+            # paths and users that exist only on a configured server are expected.
+            out=$(systemd-analyze verify "$PWD/$unit" 2>&1 | grep -F "$unit" |
               grep -vE 'is not executable|No such file|not found|does not exist' || true)
             if [ -n "$out" ]; then echo "$unit: $out"; exit 1; fi
           done
