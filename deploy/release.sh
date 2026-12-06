@@ -96,7 +96,7 @@ done
 [ "$status" = 200 ] || log "warning: $API_HEALTH_URL returned HTTP $status"
 
 # The optional embedding service runs code from the release too.
-if systemctl is-active --quiet mail-semantic-embed.service &&
+if systemctl is-active --quiet mail-semantic-embed.service 2>/dev/null &&
     ! diff -rq "$dest/embedding" "${previous:-/nonexistent}/embedding" >/dev/null 2>&1; then
     log "restarting embedding service"
     sudo -n systemctl restart mail-semantic-embed.service || log "warning: embedding restart failed"
