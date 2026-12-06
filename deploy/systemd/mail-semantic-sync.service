@@ -1,0 +1,17 @@
+[Unit]
+Description=Mail Semantic Search Incremental Sync (read-only Maildir -> pgvector)
+After=network.target postgresql.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/opt/mail-semantic-search
+EnvironmentFile=/etc/mail-semantic-search/env
+ExecStart=/opt/mail-semantic-search/venv/bin/python /opt/mail-semantic-search/sync.py
+Nice=15
+IOSchedulingClass=idle
+MemoryHigh=384M
+MemoryMax=512M
+ReadOnlyPaths=/var/qmail/mailnames
+ProtectHome=true

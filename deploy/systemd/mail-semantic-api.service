@@ -1,0 +1,22 @@
+[Unit]
+Description=Mail Semantic Search API (zero-plaintext pgvector)
+After=network.target postgresql.service
+
+[Service]
+Type=simple
+User=mail-semantic
+Group=mail-semantic
+WorkingDirectory=/opt/mail-semantic-search
+EnvironmentFile=/etc/mail-semantic-search/env
+ExecStart=/opt/mail-semantic-search/venv/bin/uvicorn api:app --host 127.0.0.1 --port 8095 --workers 1 --log-level warning
+Restart=on-failure
+RestartSec=5
+MemoryHigh=192M
+MemoryMax=256M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
