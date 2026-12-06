@@ -1,0 +1,8 @@
+# Top-level runtime dependencies. requirements.txt pins the full set;
+# regenerate it from this file in a clean venv with `pip freeze`.
+fastapi
+uvicorn
+httpx
+psycopg[binary]
+pypdf
+alembic

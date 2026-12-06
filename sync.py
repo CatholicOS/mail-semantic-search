@@ -46,7 +46,8 @@ MAX_PDF_BYTES = 10 * 1024 * 1024  # 10 MB cap per PDF attachment
 MAX_PDF_PAGES = 15
 EMBED_BATCH_SIZE = 24
 MSG_COMMIT_BATCH = 40
-LOCK_PATH = "/tmp/mail-semantic-sync.lock"
+# The systemd unit points this into its RuntimeDirectory; the default suits manual runs.
+LOCK_PATH = os.environ.get("SYNC_LOCK_PATH", "/tmp/mail-semantic-sync.lock")
 
 WHITESPACE_RE = re.compile(r"\s+")
 QUOTED_REPLY_RE = re.compile(r"(?m)^>.*$")
