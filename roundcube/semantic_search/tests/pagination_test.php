@@ -24,6 +24,7 @@ define('RCUBE_INSTALL_PATH', INSTALL_PATH);
 require "$rc_dir/program/lib/Roundcube/bootstrap.php";
 require "$rc_dir/program/include/rcmail_action.php";
 require "$rc_dir/program/actions/mail/index.php";
+require dirname(__DIR__) . '/semantic_search.php';
 
 error_reporting(E_ALL);
 ini_set('display_errors', 'stderr');
