@@ -1,0 +1,18 @@
+# Database migrations (alembic upgrade head) for the current release.
+# deploy/release.sh starts it after switching releases; the deploy user may
+# start it through sudo, so migrations run as mail-semantic, never as root.
+[Unit]
+Description=Mail Semantic Search database migrations
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=mail-semantic
+Group=mail-semantic
+WorkingDirectory=/opt/mail-semantic-search/current
+EnvironmentFile=/etc/mail-semantic-search/env
+ExecStart=/opt/mail-semantic-search/current/venv/bin/alembic -c /opt/mail-semantic-search/current/alembic.ini upgrade head
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
