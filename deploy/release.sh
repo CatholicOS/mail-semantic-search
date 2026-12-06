@@ -30,32 +30,29 @@ version=$2
 cd "$BASE"
 releases=$BASE/releases
 dest=$releases/$version
-previous=$(readlink -f "$BASE/current" 2>/dev/null || true)
+previous=
+[ -L "$BASE/current" ] && previous=$(readlink -f "$BASE/current")
 [ "$previous" != "$dest" ] || die "$version is already the current release"
 
-# -- build the release next to the others, then move it into place ------------------------
-staging=$releases/.staging-$version
-rm -rf "$staging"
-mkdir -p "$staging"
-trap 'rm -rf "$staging"' EXIT
+# -- build the release in place (venvs cannot be moved), then switch to it ------------------
+rm -rf "$dest"
+mkdir -p "$dest"
+trap 'rm -rf "$dest"' EXIT
 log "unpacking $version"
-tar -xzf "$tarball" -C "$staging"
+tar -xzf "$tarball" -C "$dest"
 
 log "creating venv"
-python3 -m venv "$staging/venv"
-"$staging/venv/bin/pip" install --quiet --no-cache-dir --disable-pip-version-check \
-    -r "$staging/requirements.txt"
+python3 -m venv "$dest/venv"
+"$dest/venv/bin/pip" install --quiet --no-cache-dir --disable-pip-version-check \
+    -r "$dest/requirements.txt"
 
 # Server-specific plugin settings live outside the release.
 if [ -f "$ETC/roundcube-plugin.inc.php" ]; then
-    cp "$ETC/roundcube-plugin.inc.php" "$staging/roundcube/semantic_search/config.inc.php"
+    cp "$ETC/roundcube-plugin.inc.php" "$dest/roundcube/semantic_search/config.inc.php"
 fi
 
 # Readable by the web server (Roundcube loads the plugin from here).
-chmod -R a+rX "$staging"
-
-rm -rf "$dest"
-mv "$staging" "$dest"
+chmod -R a+rX "$dest"
 trap - EXIT
 
 # -- switch ---------------------------------------------------------------------------------
@@ -70,6 +67,9 @@ rollback() {
         point_current_at "$previous"
         sudo -n systemctl restart mail-semantic-api.service || true
         log "current is $(basename "$previous") again"
+    else
+        rm -f "$BASE/current"
+        log "no previous release; removed the current link"
     fi
     exit 1
 }
