@@ -18,7 +18,7 @@ import sys
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
-from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 import psycopg
 import pytest
@@ -44,8 +44,11 @@ def _with_credentials(url: str, user: str, password: str, dbname: str) -> str:
     # The host part of netloc as written, so IPv6 brackets and an empty socket host survive.
     hostport = parts.netloc.rpartition("@")[2]
     netloc = f"{quote(user, safe='')}:{quote(password, safe='')}@{hostport}"
-    query = urlencode(
-        [(k, v) for k, v in parse_qsl(parts.query) if k not in _IDENTITY_PARAMS], safe="/"
+    # Drop identity parameters but keep the others exactly as written (no re-encoding).
+    query = "&".join(
+        p
+        for p in parts.query.split("&")
+        if p and unquote(p.partition("=")[0]) not in _IDENTITY_PARAMS
     )
     return urlunsplit((parts.scheme, netloc, "/" + dbname, query, ""))
 
