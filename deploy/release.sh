@@ -69,11 +69,11 @@ if [ -f "$EMBED_UNIT" ]; then
         "$embed_venv/bin/pip" install --quiet --no-cache-dir --disable-pip-version-check \
             --extra-index-url https://download.pytorch.org/whl/cpu \
             -r "$dest/embedding/requirements.txt"
-        chmod -R a+rX "$embed_venv"
         touch "$embed_venv/.complete"
     fi
-    # The service user must reach it (e.g. a venv from before umask was set here).
-    chmod a+rx "$BASE/embedding-venvs" "$embed_venv"
+    # The service user must read it, including a venv built under a stricter umask.
+    chmod a+rx "$BASE/embedding-venvs"
+    chmod -R a+rX "$embed_venv"
     ln -sfn "../../embedding-venvs/$req_hash" "$dest/embedding-venv"
 fi
 

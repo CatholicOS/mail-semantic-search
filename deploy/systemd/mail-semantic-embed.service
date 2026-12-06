@@ -5,6 +5,8 @@
 Description=Mail Semantic Search embeddings (sentence-transformers LaBSE)
 After=network-online.target
 Wants=network-online.target
+# Until a release has built the embedding venv (install.sh --no-release), skip starting.
+ConditionFileIsExecutable=/opt/mail-semantic-search/current/embedding-venv/bin/uvicorn
 
 [Service]
 Type=simple
