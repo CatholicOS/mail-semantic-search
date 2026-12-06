@@ -13,10 +13,9 @@
 # Safe to run again: it creates what is missing and leaves existing secrets, config,
 # database and data alone. Re-run it after changing deploy/systemd or this script.
 #
-# The database in DATABASE_URL must be on this server's default PostgreSQL cluster
-# (local host or socket, any port of a local cluster): the script creates the role,
-# database and extension as the postgres superuser. For a remote database, create
-# those yourself and run this with --no-release after writing /etc/mail-semantic-search/env.
+# The database in DATABASE_URL must be on a PostgreSQL cluster on this server (local
+# host or socket, any port): the script creates the role, database and extension there
+# as the postgres superuser. Remote databases are not supported.
 #
 # Root never writes into, changes the owner of, or runs anything from paths the deploy
 # user controls (/opt/mail-semantic-search and its home directory); those steps run as
@@ -46,7 +45,7 @@ while [ $# -gt 0 ]; do
         --web-group) web_group=$2; shift 2 ;;
         --with-embedding) with_embedding=1; shift ;;
         --no-release) first_release=0; shift ;;
-        -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -241,10 +240,15 @@ fi
 # -- enable ---------------------------------------------------------------------------------
 log "enabling services"
 systemctl enable --quiet mail-semantic-api.service mail-semantic-sync.timer
-if [ "$with_embedding" = 1 ] && [ -e "$BASE/current" ]; then
-    # Restart, not just start: a re-run may have changed the unit (e.g. the model revision).
+if [ "$with_embedding" = 1 ]; then
     systemctl enable --quiet mail-semantic-embed.service
-    systemctl restart mail-semantic-embed.service
+    if [ -x "$BASE/current/embedding-venv/bin/uvicorn" ]; then
+        # Restart, not just start: a re-run may have changed the unit (e.g. the model revision).
+        systemctl restart mail-semantic-embed.service
+    else
+        log "the current release has no embedding venv yet; the next release builds it and starts" \
+            "mail-semantic-embed.service (or run this again without --no-release)"
+    fi
 fi
 if [ -e "$BASE/current" ]; then
     systemctl restart mail-semantic-api.service

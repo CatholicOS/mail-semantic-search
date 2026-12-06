@@ -30,6 +30,13 @@ version=$2
 [ -f "$tarball" ] || die "no such tarball: $tarball"
 
 cd "$BASE"
+# Files must be readable by the service user and the web server, whatever the caller's umask.
+umask 022
+# One release at a time on this host (a CI deploy and an install.sh bootstrap, say): they
+# share the embedding venvs and the `current` link.
+exec 9>"$BASE/.release.lock"
+flock -w 900 9 || die "another release is still running ($BASE/.release.lock)"
+
 releases=$BASE/releases
 dest=$releases/$version
 previous=
@@ -62,8 +69,11 @@ if [ -f "$EMBED_UNIT" ]; then
         "$embed_venv/bin/pip" install --quiet --no-cache-dir --disable-pip-version-check \
             --extra-index-url https://download.pytorch.org/whl/cpu \
             -r "$dest/embedding/requirements.txt"
+        chmod -R a+rX "$embed_venv"
         touch "$embed_venv/.complete"
     fi
+    # The service user must reach it (e.g. a venv from before umask was set here).
+    chmod a+rx "$BASE/embedding-venvs" "$embed_venv"
     ln -sfn "../../embedding-venvs/$req_hash" "$dest/embedding-venv"
 fi
 

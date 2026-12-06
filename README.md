@@ -65,8 +65,7 @@ in as. It creates the database and role with a generated password, installs the 
 a sudo rule that lets the deploy user only run migrations and restart the services, deploys the
 checkout as the first release, and links the plugin into Roundcube. You can run it again at any
 time: it keeps existing secrets, configuration and data. The database in `DATABASE_URL` must be on
-the server's own PostgreSQL; for a remote one, create the role, database and `vector` extension
-yourself and run `install.sh --no-release`. Re-run it after changing
+a PostgreSQL cluster on the same server; remote databases are not supported. Re-run it after changing
 `deploy/systemd/` or `deploy/install.sh`; releases do not update those.
 
 ### 2. Configure

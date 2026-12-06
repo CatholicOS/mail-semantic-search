@@ -18,7 +18,7 @@ import sys
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
-from urllib.parse import quote, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 import psycopg
 import pytest
@@ -34,13 +34,20 @@ ADMIN_URL = os.environ.get("TEST_ADMIN_DATABASE_URL")
 requires_db = pytest.mark.skipif(not ADMIN_URL, reason="TEST_ADMIN_DATABASE_URL is not set")
 
 
+# Query parameters that would override the credentials or database set in the URL itself.
+_IDENTITY_PARAMS = {"user", "password", "dbname"}
+
+
 def _with_credentials(url: str, user: str, password: str, dbname: str) -> str:
-    """Return ``url`` with other credentials and database, keeping host, port and query."""
+    """Return ``url`` with other credentials and database, keeping host, port and routing."""
     parts = urlsplit(url)
     # The host part of netloc as written, so IPv6 brackets and an empty socket host survive.
     hostport = parts.netloc.rpartition("@")[2]
     netloc = f"{quote(user, safe='')}:{quote(password, safe='')}@{hostport}"
-    return urlunsplit((parts.scheme, netloc, "/" + dbname, parts.query, ""))
+    query = urlencode(
+        [(k, v) for k, v in parse_qsl(parts.query) if k not in _IDENTITY_PARAMS], safe="/"
+    )
+    return urlunsplit((parts.scheme, netloc, "/" + dbname, query, ""))
 
 
 class Database:
@@ -83,7 +90,8 @@ def empty_db() -> Iterator[Database]:
     with psycopg.connect(ADMIN_URL, autocommit=True) as admin:
         admin.execute(f"CREATE ROLE {role} LOGIN PASSWORD '{password}'")
         admin.execute(f"CREATE DATABASE {name} OWNER {role}")
-    with psycopg.connect(_with_credentials(ADMIN_URL, *_admin_credentials(), name)) as conn:
+    # As the admin, in the new database: keyword arguments override what the URL says.
+    with psycopg.connect(ADMIN_URL, dbname=name) as conn:
         conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
     try:
         yield Database(name, _with_credentials(ADMIN_URL, role, password, name))
@@ -91,11 +99,6 @@ def empty_db() -> Iterator[Database]:
         with psycopg.connect(ADMIN_URL, autocommit=True) as admin:
             admin.execute(f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
             admin.execute(f"DROP ROLE IF EXISTS {role}")
-
-
-def _admin_credentials() -> tuple[str, str]:
-    parts = urlsplit(ADMIN_URL or "")
-    return parts.username or "postgres", parts.password or ""
 
 
 @pytest.fixture
