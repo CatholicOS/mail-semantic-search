@@ -1,17 +1,29 @@
+# Incremental Maildir -> pgvector sync, started by mail-semantic-sync.timer.
+#
+# Runs as the unprivileged mail-semantic user. CAP_DAC_READ_SEARCH lets it read
+# every user's Maildir without root: it bypasses read and directory-search
+# permission checks only. Writes are still refused, and the file system is
+# read-only to this unit besides its runtime directory.
 [Unit]
 Description=Mail Semantic Search Incremental Sync (read-only Maildir -> pgvector)
 After=network.target postgresql.service
 
 [Service]
 Type=oneshot
-User=root
-Group=root
-WorkingDirectory=/opt/mail-semantic-search
+User=mail-semantic
+Group=mail-semantic
+WorkingDirectory=/opt/mail-semantic-search/current
 EnvironmentFile=/etc/mail-semantic-search/env
-ExecStart=/opt/mail-semantic-search/venv/bin/python /opt/mail-semantic-search/sync.py
+Environment=SYNC_LOCK_PATH=/run/mail-semantic-sync/sync.lock
+RuntimeDirectory=mail-semantic-sync
+ExecStart=/opt/mail-semantic-search/current/venv/bin/python /opt/mail-semantic-search/current/sync.py
+AmbientCapabilities=CAP_DAC_READ_SEARCH
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
 Nice=15
 IOSchedulingClass=idle
 MemoryHigh=384M
 MemoryMax=512M
-ReadOnlyPaths=/var/qmail/mailnames
-ProtectHome=true

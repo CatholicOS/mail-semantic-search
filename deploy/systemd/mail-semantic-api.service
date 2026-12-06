@@ -1,3 +1,5 @@
+# Search API. Installed by deploy/install.sh; runs the release that
+# /opt/mail-semantic-search/current points to.
 [Unit]
 Description=Mail Semantic Search API (zero-plaintext pgvector)
 After=network.target postgresql.service
@@ -6,9 +8,9 @@ After=network.target postgresql.service
 Type=simple
 User=mail-semantic
 Group=mail-semantic
-WorkingDirectory=/opt/mail-semantic-search
+WorkingDirectory=/opt/mail-semantic-search/current
 EnvironmentFile=/etc/mail-semantic-search/env
-ExecStart=/opt/mail-semantic-search/venv/bin/uvicorn api:app --host 127.0.0.1 --port 8095 --workers 1 --log-level warning
+ExecStart=/opt/mail-semantic-search/current/venv/bin/uvicorn api:app --host 127.0.0.1 --port 8095 --workers 1 --log-level warning
 Restart=on-failure
 RestartSec=5
 MemoryHigh=192M

@@ -1,0 +1,10 @@
+# Optional embedding service (embedding/main.py). Installed into its own venv by
+# `deploy/install.sh --with-embedding`, with CPU-only PyTorch from
+# https://download.pytorch.org/whl/cpu. Versions match the service the reference
+# server uses.
+torch==2.11.0
+sentence-transformers==5.5.0
+transformers==5.8.0
+numpy==2.4.4
+fastapi==0.165.0
+uvicorn==0.54.0

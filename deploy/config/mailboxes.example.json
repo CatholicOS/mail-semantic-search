@@ -1,0 +1,9 @@
+{
+  "exclude_folders": ["INBOX.Trash", "INBOX.Spam", "INBOX.Drafts"],
+  "mailboxes": [
+    {
+      "mailbox": "user@example.com",
+      "maildir": "/var/vmail/example.com/user/Maildir"
+    }
+  ]
+}

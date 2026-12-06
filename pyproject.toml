@@ -1,0 +1,15 @@
+# Tool configuration only: the services run from a checkout, not an installed package.
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+# api.py and sync.py are linted after a separate cleanup; their deployed code
+# predates this configuration.
+extend-exclude = ["api.py", "sync.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
