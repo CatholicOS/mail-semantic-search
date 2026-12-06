@@ -64,7 +64,9 @@ deploy/install.sh \
 in as. It creates the database and role with a generated password, installs the systemd units and
 a sudo rule that lets the deploy user only run migrations and restart the services, deploys the
 checkout as the first release, and links the plugin into Roundcube. You can run it again at any
-time: it keeps existing secrets, configuration and data. Re-run it after changing
+time: it keeps existing secrets, configuration and data. The database in `DATABASE_URL` must be on
+the server's own PostgreSQL; for a remote one, create the role, database and `vector` extension
+yourself and run `install.sh --no-release`. Re-run it after changing
 `deploy/systemd/` or `deploy/install.sh`; releases do not update those.
 
 ### 2. Configure
@@ -103,10 +105,12 @@ git tag v1.0.0 && git push origin v1.0.0
 
 The deploy workflow runs CI, uploads `git archive` of the tag, and runs
 [`deploy/release.sh`](deploy/release.sh) on the server. It installs the release into
-`/opt/mail-semantic-search/releases/v1.0.0` with its own venv, points
+`/opt/mail-semantic-search/releases/v1.0.0` with its own venv (and, with the bundled embedding
+service, a link to an embedding venv built from that release's `embedding/requirements.txt`,
+shared by releases with the same requirements), points
 `/opt/mail-semantic-search/current` at it, runs migrations and restarts the API. If migrations
-or the restart fail, `current` goes back to the previous release. The last five releases are
-kept.
+or the restart fail, `current` goes back to the previous release, with its venvs. The last five
+releases are kept.
 
 To roll back, run the Deploy workflow by hand with an earlier tag. Migrations are never rolled
 back automatically, so each migration must keep working with the code of the release before it.
@@ -159,7 +163,7 @@ original units:
    `--roundcube-plugins-dir` and `--web-group`, and without `--with-embedding` if an embedding
    service already runs. It keeps `/etc/mail-semantic-search/` as it is, records the existing
    schema as revision `0001` without changing it, replaces the units, moves the plugin folder to
-   `/opt/mail-semantic-search/backup/`, and restarts the API on the new release.
+   `/var/backups/mail-semantic-search/`, and restarts the API on the new release.
 2. Check: `systemctl status mail-semantic-api.service`,
    `systemctl start mail-semantic-sync.service && journalctl -u mail-semantic-sync.service`,
    and a `~` search in Roundcube.
