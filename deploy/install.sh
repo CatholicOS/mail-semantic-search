@@ -163,7 +163,7 @@ EOF
     log "note: DATABASE_URL uses role $db_user and database $db_name"
 case $db_host in
     -|localhost|127.0.0.1|::1|/*) ;;
-    *) die "DATABASE_URL points to $db_host; set up a remote database yourself (see the header)" ;;
+    *) die "DATABASE_URL points to $db_host: the database must be on this server (remote databases are not supported)" ;;
 esac
 db_port=$url_port
 psql_admin -c 'SELECT 1' >/dev/null ||
