@@ -43,3 +43,20 @@ Copy the plugin into Roundcube's `plugins/semantic_search` folder (on Plesk:
 | `semantic_search_min_score` | `0.30` | Minimum similarity score |
 
 Requires Roundcube 1.6 and PHP 8.0+.
+
+## Search results across pages
+
+Roundcube runs a stored search again in several cases: listing a page while the folder is in
+threads mode, changing the sort column, and refreshing the list after a delete, move, flag
+change or new mail. Those requests do not carry the query, so the plugin keeps the hits of the
+last semantic search in the session and answers re-runs of the same search with them. It also
+keeps threads mode off while semantic results are listed, because they have no thread structure.
+
+## Tests
+
+`tests/pagination_test.php` runs Roundcube's own search and paging code with an in-memory IMAP
+server and a stub search service. Point it at a Roundcube source tree of the deployed version:
+
+```bash
+RC_DIR=/path/to/roundcubemail-1.6.22 php tests/pagination_test.php
+```

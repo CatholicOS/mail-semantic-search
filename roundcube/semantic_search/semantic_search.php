@@ -24,12 +24,58 @@ class semantic_search extends rcube_plugin
             $rcmail->output->set_env('semantic_search_enabled', true);
         }
 
+        $this->add_hook('startup', [$this, 'on_startup']);
         $this->add_hook('imap_search_before', [$this, 'on_imap_search_before']);
+    }
+
+    /**
+     * Keep threading off while semantic results are listed.
+     *
+     * Roundcube sets threading from the user's preferences on every request, after the search
+     * request that turned it off. With threading on, listing a stored search re-runs it to get
+     * threads, which a semantic result cannot provide.
+     */
+    public function on_startup($args)
+    {
+        if ($this->active_search() === null) {
+            return $args;
+        }
+
+        $rcmail = rcmail::get_instance();
+        $mbox = (string) rcube_utils::get_input_string('_mbox', rcube_utils::INPUT_GPC, true);
+        if ($mbox === '') {
+            $mbox = isset($_SESSION['mbox']) && strlen($_SESSION['mbox']) ? $_SESSION['mbox'] : 'INBOX';
+        }
+
+        $threading = (array) $rcmail->config->get('message_threading', []);
+        $threading[$mbox] = false;
+        $rcmail->config->set('message_threading', $threading);
+
+        // A switch to thread mode cannot apply to semantic results; ignore it until the search
+        // is reset, rather than saving it and listing nothing.
+        unset($_GET['_threads'], $_REQUEST['_threads']);
+
+        return $args;
     }
 
     public function on_imap_search_before($args)
     {
         $rcmail = rcmail::get_instance();
+
+        if ($rcmail->action === 'search') {
+            // A new search replaces the stored semantic search, semantic or not.
+            unset($_SESSION['semantic_search']);
+        }
+        else {
+            // Roundcube runs a stored search again, without the search request's _q, when it
+            // pages with threading on, changes the sort column, or refreshes the result after a
+            // delete, move, flag change or new mail. Answer with the stored hits; otherwise
+            // the IMAP server would search for the literal query and find nothing.
+            $state = $_SESSION['semantic_search'] ?? null;
+            if (is_array($state) && $args['search'] === $state['search']) {
+                return $this->with_result($args, $state['hits'], $state['folders'], $state['multi']);
+            }
+        }
 
         $raw_q = rcube_utils::get_input_string('_q', rcube_utils::INPUT_GET, true);
         $flag  = rcube_utils::get_input_string('_semantic', rcube_utils::INPUT_GET);
@@ -83,16 +129,72 @@ class semantic_search extends rcube_plugin
             return $args;
         }
 
+        $hits = [];
+        foreach ((array) ($resp['results'] ?? []) as $hit) {
+            if (!is_array($hit)) {
+                continue;
+            }
+            $f = (string) ($hit['folder'] ?? '');
+            $u = (int) ($hit['uid'] ?? 0);
+            if ($u > 0) {
+                $hits[] = ['folder' => $f, 'uid' => $u];
+            }
+        }
+
+        $is_multi = is_array($args['folder']) && count($args['folder']) > 1;
+
+        // Remember the hits so that later re-runs of this search get the same answer
+        $_SESSION['semantic_search'] = [
+            'search'  => $args['search'],
+            'folders' => $folders,
+            'multi'   => $is_multi,
+            'hits'    => $hits,
+        ];
+
+        return $this->with_result($args, $hits, $folders, $is_multi);
+    }
+
+    /**
+     * The stored semantic search, if this request lists it again.
+     *
+     * @return array|null
+     */
+    private function active_search()
+    {
+        $state   = $_SESSION['semantic_search'] ?? null;
+        $request = $_REQUEST['_search'] ?? null;
+
+        if (!is_array($state) || !is_string($request) || $request === ''
+            || ($_SESSION['search_request'] ?? null) !== $request
+            || !isset($_SESSION['search'][0]) || $_SESSION['search'][0] !== $state['search']
+        ) {
+            return null;
+        }
+
+        return $state;
+    }
+
+    /**
+     * Put semantic hits into the hook result.
+     *
+     * @param array      $args     imap_search_before hook arguments
+     * @param array      $hits     Hits as ['folder' => string, 'uid' => int], best first
+     * @param array|null $folders  Folders searched, null for the current folder
+     * @param bool       $is_multi Whether more than one folder was searched
+     *
+     * @return array The hook arguments with the result set
+     */
+    private function with_result($args, $hits, $folders, $is_multi)
+    {
+        $rcmail = rcmail::get_instance();
+
         // Disable threading for semantic search results (matches Roundcube's multifolder behavior)
         $rcmail->storage->set_threading(false);
 
-        $hits = $resp['results'] ?? [];
         $sort_order = strtoupper((string) $rcmail->config->get('message_sort_order', 'DESC'));
         if ($sort_order !== 'ASC' && $sort_order !== 'DESC') {
             $sort_order = 'DESC';
         }
-
-        $is_multi = is_array($args['folder']) && count($args['folder']) > 1;
 
         if ($is_multi) {
             $by_folder = [];
