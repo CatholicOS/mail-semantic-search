@@ -144,8 +144,9 @@ if [ -d "$BASE/embedding-venvs" ]; then
     shopt -s nullglob
     for venv in "$BASE"/embedding-venvs/*/; do
         name=$(basename "$venv")
-        find "$releases" -mindepth 2 -maxdepth 2 -name embedding-venv -lname "*/$name" |
-            grep -q . || rm -rf "$venv"
+        # No pipe into `grep -q`: with pipefail, an early exit would read as "unused".
+        users=$(find "$releases" -mindepth 2 -maxdepth 2 -name embedding-venv -lname "*/$name")
+        [ -n "$users" ] || rm -rf "$venv"
     done
 fi
 # The tarball may sit in a folder the deploy user cannot write to (install.sh).
