@@ -185,3 +185,30 @@ def test_present_files_lists_new_and_cur(tmp_path: Path) -> None:
     (folder / "new" / "1700000000.M9P1.host").write_bytes(b"x")
     files = sync.present_files(folder, {1: "1700000000.M1P1.host", 9: "1700000000.M9P1.host"})
     assert set(files) == {"1700000000.M1P1.host", "1700000000.M9P1.host"}
+
+
+def test_parse_uidlist_strips_flag_suffix(tmp_path: Path) -> None:
+    """Dovecot may store the last known file name, flags included."""
+    uidlist = tmp_path / "dovecot-uidlist"
+    uidlist.write_text("3 V100 N3 G0\n1 :1700000000.M1P1.host:2,S\n2 :1700000000.M2P1.host\n")
+    assert sync.parse_uidlist(uidlist) == (
+        100,
+        {1: "1700000000.M1P1.host", 2: "1700000000.M2P1.host"},
+    )
+
+
+@requires_db
+def test_unlistable_folder_keeps_its_index_rows(
+    migrated_db: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    maildir = tmp_path / "Maildir"
+    write_folder(maildir, 100, {1: make_message("A", "a " * 50)})
+
+    with psycopg.connect(migrated_db.url) as conn, fake_embedder() as client:
+        sync.sync_mailbox(conn, client, "http://embed", "u@example.com", maildir, set())
+        assert rows(migrated_db) == [("INBOX", 1)]
+
+        monkeypatch.setattr(sync, "index_folder_files", lambda folder: None)
+        stats = sync.sync_mailbox(conn, client, "http://embed", "u@example.com", maildir, set())
+        assert stats["errors"] == 1 and stats["deleted"] == 0
+        assert rows(migrated_db) == [("INBOX", 1)]

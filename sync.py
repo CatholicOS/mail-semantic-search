@@ -293,7 +293,8 @@ def parse_uidlist(path: Path) -> Tuple[Optional[int], Dict[int, str]]:
                 if pos == -1:
                     continue
                 head = line[:pos]
-                base = line[pos + 2:]
+                # The last known file name, possibly with its flags ("base:2,S").
+                base = line[pos + 2:].split(":", 1)[0]
                 uid_str = head.split(" ", 1)[0]
                 if uid_str.isdigit() and base:
                     mapping[int(uid_str)] = base
@@ -326,8 +327,8 @@ def discover_folders(maildir: Path, exclude: set) -> List[Tuple[str, Path]]:
     return folders
 
 
-def index_folder_files(folder_dir: Path) -> Dict[str, Path]:
-    """Return {maildir_base: full_path} for new/ and cur/."""
+def index_folder_files(folder_dir: Path) -> Optional[Dict[str, Path]]:
+    """Return {maildir_base: full_path} for new/ and cur/, or None if listing failed."""
     files: Dict[str, Path] = {}
     # new/ first: a message Dovecot moves from new/ to cur/ meanwhile is then seen in one.
     for sub in ("new", "cur"):
@@ -340,21 +341,26 @@ def index_folder_files(folder_dir: Path) -> Dict[str, Path]:
                     if ent.is_file():
                         base = ent.name.split(":", 1)[0]
                         files[base] = Path(ent.path)
-        except OSError:
-            continue
+        except OSError as exc:
+            log.warning("Could not list %s: %s", d, exc)
+            return None
     return files
 
 
-def present_files(folder_dir: Path, uids: Dict[int, str]) -> Dict[str, Path]:
-    """Return {maildir_base: full_path} for the folder's message files.
+def present_files(folder_dir: Path, uids: Dict[int, str]) -> Optional[Dict[str, Path]]:
+    """Return {maildir_base: full_path} for the folder's message files, or None.
 
     Dovecot renames a file when its flags change, and a directory listing may miss a file
     renamed while it runs. So if a listed base seems to have no file, the folder is listed
-    once more before the message is treated as gone.
+    once more before the message is treated as gone. None means a listing failed: the
+    folder's contents are then unknown, and nothing may be deleted on that basis.
     """
     files = index_folder_files(folder_dir)
-    if any(base not in files for base in uids.values()):
-        files.update(index_folder_files(folder_dir))
+    if files is not None and any(base not in files for base in uids.values()):
+        again = index_folder_files(folder_dir)
+        if again is None:
+            return None
+        files.update(again)
     return files
 
 
@@ -414,6 +420,9 @@ def sync_mailbox(
         # so a UID counts only while its file exists. Otherwise a deleted message stays in
         # the index (and in search results), and is retried as "new" on every run.
         file_map = present_files(folder_dir, current_uids)
+        if file_map is None:
+            stats["errors"] += 1
+            continue  # contents unknown: neither delete nor add anything in this folder
         current_uids = {uid: base for uid, base in current_uids.items() if base in file_map}
 
         with conn.cursor() as cur:
