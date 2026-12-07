@@ -327,9 +327,10 @@ def discover_folders(maildir: Path, exclude: set) -> List[Tuple[str, Path]]:
 
 
 def index_folder_files(folder_dir: Path) -> Dict[str, Path]:
-    """Return {maildir_base: full_path} for cur/ and new/."""
+    """Return {maildir_base: full_path} for new/ and cur/."""
     files: Dict[str, Path] = {}
-    for sub in ("cur", "new"):
+    # new/ first: a message Dovecot moves from new/ to cur/ meanwhile is then seen in one.
+    for sub in ("new", "cur"):
         d = folder_dir / sub
         if not d.is_dir():
             continue
@@ -341,6 +342,19 @@ def index_folder_files(folder_dir: Path) -> Dict[str, Path]:
                         files[base] = Path(ent.path)
         except OSError:
             continue
+    return files
+
+
+def present_files(folder_dir: Path, uids: Dict[int, str]) -> Dict[str, Path]:
+    """Return {maildir_base: full_path} for the folder's message files.
+
+    Dovecot renames a file when its flags change, and a directory listing may miss a file
+    renamed while it runs. So if a listed base seems to have no file, the folder is listed
+    once more before the message is treated as gone.
+    """
+    files = index_folder_files(folder_dir)
+    if any(base not in files for base in uids.values()):
+        files.update(index_folder_files(folder_dir))
     return files
 
 
@@ -396,6 +410,11 @@ def sync_mailbox(
         uidvalidity, current_uids = parse_uidlist(folder_dir / "dovecot-uidlist")
         if uidvalidity is None:
             continue
+        # dovecot-uidlist keeps the entries of expunged messages until Dovecot rewrites it,
+        # so a UID counts only while its file exists. Otherwise a deleted message stays in
+        # the index (and in search results), and is retried as "new" on every run.
+        file_map = present_files(folder_dir, current_uids)
+        current_uids = {uid: base for uid, base in current_uids.items() if base in file_map}
 
         with conn.cursor() as cur:
             # Clear stale UIDVALIDITY if folder was recreated
@@ -440,7 +459,6 @@ def sync_mailbox(
             stats["added"] += len(new_uids)
             continue
 
-        file_map = index_folder_files(folder_dir)
         log.info("Syncing %s %s: %d new, %d deleted", mailbox, folder_name, len(new_uids), len(deleted_uids))
 
         for b_start in range(0, len(new_uids), MSG_COMMIT_BATCH):

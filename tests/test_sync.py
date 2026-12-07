@@ -140,3 +140,48 @@ def test_sync_adds_moves_and_deletes(migrated_db: Database, tmp_path: Path) -> N
         sync.sync_mailbox(conn, client, "http://embed", "u@example.com", maildir, set())
         assert sync.gc_orphans(conn) == 1
         assert rows(migrated_db) == [("INBOX.Archive", 7)]
+
+
+@requires_db
+def test_uidlist_entries_without_a_file_are_not_indexed(
+    migrated_db: Database, tmp_path: Path
+) -> None:
+    """dovecot-uidlist keeps expunged messages' entries until Dovecot rewrites it."""
+    maildir = tmp_path / "Maildir"
+    write_folder(maildir, 100, {1: make_message("Kept", "kept " * 50)})
+    uidlist = maildir / "dovecot-uidlist"
+    uidlist.write_text(uidlist.read_text() + "2 :1700000000.M2P1.host\n")  # file expunged
+
+    with psycopg.connect(migrated_db.url) as conn, fake_embedder() as client:
+        stats = sync.sync_mailbox(conn, client, "http://embed", "u@example.com", maildir, set())
+        assert stats["added"] == 1
+        assert rows(migrated_db) == [("INBOX", 1)]
+        # Nothing is left to retry on the next run.
+        stats = sync.sync_mailbox(conn, client, "http://embed", "u@example.com", maildir, set())
+        assert stats["added"] == 0 and stats["errors"] == 0
+
+
+@requires_db
+def test_expunged_message_leaves_the_index_while_still_in_the_uidlist(
+    migrated_db: Database, tmp_path: Path
+) -> None:
+    maildir = tmp_path / "Maildir"
+    write_folder(maildir, 100, {1: make_message("A", "a " * 50), 2: make_message("B", "b " * 50)})
+
+    with psycopg.connect(migrated_db.url) as conn, fake_embedder() as client:
+        sync.sync_mailbox(conn, client, "http://embed", "u@example.com", maildir, set())
+        assert rows(migrated_db) == [("INBOX", 1), ("INBOX", 2)]
+
+        # Dovecot deletes the file of message 2 but has not rewritten the uidlist yet.
+        (maildir / "cur" / "1700000000.M2P1.host:2,S").unlink()
+        stats = sync.sync_mailbox(conn, client, "http://embed", "u@example.com", maildir, set())
+        assert stats["deleted"] == 1
+        assert rows(migrated_db) == [("INBOX", 1)]
+
+
+def test_present_files_lists_new_and_cur(tmp_path: Path) -> None:
+    folder = tmp_path / "Maildir"
+    write_folder(folder, 100, {1: make_message("A", "a")})
+    (folder / "new" / "1700000000.M9P1.host").write_bytes(b"x")
+    files = sync.present_files(folder, {1: "1700000000.M1P1.host", 9: "1700000000.M9P1.host"})
+    assert set(files) == {"1700000000.M1P1.host", "1700000000.M9P1.host"}
