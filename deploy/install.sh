@@ -234,6 +234,10 @@ if [ -n "$plugins_dir" ]; then
         log "moved the existing plugin folder to $backup"
     fi
     ln -sfn "$target" "$link"
+    # Web servers that follow symlinks only when owners match (Apache's SymLinksIfOwnerMatch,
+    # which Plesk sets for Roundcube) refuse a root-owned link to the deploy user's release,
+    # and the browser then gets 403 for the plugin's JS and CSS. Give the link the target's owner.
+    chown -h "$DEPLOY_USER:$DEPLOY_USER" "$link"
     log "linked $link -> $target (add 'semantic_search' to Roundcube's \$config['plugins'])"
 fi
 

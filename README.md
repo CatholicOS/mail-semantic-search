@@ -119,6 +119,11 @@ back automatically, so each migration must keep working with the code of the rel
 - Maildirs are under `/var/qmail/mailnames/<domain>/<user>/Maildir`.
 - Roundcube is in `/usr/share/psa-roundcube`; its plugin list is in
   `/usr/share/psa-roundcube/config/config.inc.php`.
+- Plesk's Apache configuration for Roundcube uses `Options +SymLinksIfOwnerMatch`, so the plugin
+  link must belong to the same user as its target. `install.sh` sets the owner to
+  `mail-semantic-deploy`. If the plugin's JavaScript and CSS return 403 (the semantic search toggle
+  is missing from the search options menu, though `~` searches still work), check
+  `ls -l /usr/share/psa-roundcube/plugins/semantic_search` and re-run `deploy/install.sh`.
 - A Plesk update of Roundcube can replace the `plugins` folder. If the plugin disappears after
   an update, re-run `deploy/install.sh` to restore the link.
 
