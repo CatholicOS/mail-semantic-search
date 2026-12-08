@@ -198,6 +198,26 @@ def test_parse_uidlist_strips_flag_suffix(tmp_path: Path) -> None:
 
 
 @requires_db
+def test_flag_suffixed_uidlist_entry_keeps_its_index_row(
+    migrated_db: Database, tmp_path: Path
+) -> None:
+    """A uidlist name with flags still matches its file in cur/, so the row is kept."""
+    maildir = tmp_path / "Maildir"
+    write_folder(maildir, 100, {1: make_message("A", "a " * 50)})
+
+    with psycopg.connect(migrated_db.url) as conn, fake_embedder() as client:
+        sync.sync_mailbox(conn, client, "http://embed", "u@example.com", maildir, set())
+        assert rows(migrated_db) == [("INBOX", 1)]
+
+        uidlist = maildir / "dovecot-uidlist"
+        uidlist.write_text(uidlist.read_text().replace(".host\n", ".host:2,S\n"))
+        assert ":2,S" in uidlist.read_text()
+        stats = sync.sync_mailbox(conn, client, "http://embed", "u@example.com", maildir, set())
+        assert stats["deleted"] == 0 and stats["errors"] == 0
+        assert rows(migrated_db) == [("INBOX", 1)]
+
+
+@requires_db
 def test_unlistable_folder_keeps_its_index_rows(
     migrated_db: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
